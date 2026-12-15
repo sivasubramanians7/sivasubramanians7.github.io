@@ -1,0 +1,56 @@
+name: Publish AI Daily Brief
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '19,49 * * * *'
+concurrency:
+  group: pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      changed: ${{ steps.check.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: sivasubramanians7/siwaas.github.io
+          ref: main
+          persist-credentials: false
+      - id: check
+        run: |
+          git rev-parse HEAD > ../revision.txt
+          if [ "$GITHUB_EVENT_NAME" != schedule ] || ! curl -fsSL "https://sivasubramanians7.github.io/revision.txt?run=$GITHUB_RUN_ID" | cmp -s - ../revision.txt; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.check.outputs.changed
+        with:
+          node-version: 22
+      - if: steps.check.outputs.changed
+        run: |
+          npm ci --omit=dev --ignore-scripts
+          npm test
+          npm run build
+          cp ../revision.txt dist/
+        env:
+          SITE_URL: https://sivasubramanians7.github.io/
+          GA_ID: ${{ vars.GA_ID }}
+      - uses: actions/upload-pages-artifact@v3
+        if: steps.check.outputs.changed
+        with:
+          path: dist
+  deploy:
+    needs: build
+    if: needs.build.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment: github-pages
+    steps:
+      - uses: actions/deploy-pages@v4
